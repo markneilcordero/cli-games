@@ -23,10 +23,13 @@ Choose one of five themes or enter a custom fictional situation, then select eas
 - Use `/act ACTION because REASON` to make a decision. Explain your reasoning for useful feedback.
 - `/evidence` lists discovered evidence; `/status` shows resources and remaining turns.
 - `/brief` repeats the situation; `/help` shows commands.
+- `/clear` refreshes the screen with the latest turn and current resources.
 - `/finish` moves to reflection early; otherwise reflection starts after three decisions or ten total turns.
 - `/back` returns to challenge setup; `/quit`, Ctrl+C, or end of input exits.
 
 Investigations count toward the ten-turn limit. Only actions can consume resources. The terminal displays resource changes and evidence after each turn. Failed requests offer retry or model selection without changing progress. At a failed turn, `/back` cancels that request and returns to the current challenge; at generation or feedback it returns to setup.
+
+Interactive terminals clear the screen between menus, challenge briefings, turn results, reference views, reflection, and feedback. The last result and final feedback stay visible until you press Enter to continue. Clearing keeps terminal scrollback available. Piped input, redirected output, and `TERM=dumb` stay plain text without screen clearing or extra pauses.
 
 The debrief covers each skill, concrete strengths, ways to improve, an alternative with tradeoffs, and a reflection question. It evaluates reasoning using the evidence available at the time. There is no intelligence score or claim of proven cognitive improvement.
 

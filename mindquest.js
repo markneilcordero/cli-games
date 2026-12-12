@@ -6,6 +6,7 @@ const engine = require('./mindquest/engine');
 // Strip terminal control sequences from model output and player text when displayed.
 const clean = value => String(value).replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
 function terminal(input, output) {
+  const interactive = Boolean(input.isTTY && output.isTTY && process.env.TERM !== 'dumb');
   const rl = readline.createInterface({ input, crlfDelay: Infinity });
   const lines = rl[Symbol.asyncIterator]();
   function say(value = '') {
@@ -21,6 +22,8 @@ function terminal(input, output) {
   }
   return {
     say,
+    clear() { if (interactive) output.write('\x1b[2J\x1b[H'); },
+    async pause(prompt = 'Press Enter to continue.') { if (interactive) await this.ask(prompt); },
     async ask(prompt) {
       output.write('\n' + clean(prompt) + '\n> ');
       const item = await lines.next();
@@ -41,7 +44,20 @@ function briefing(ui, state) {
 function status(ui, state) {
   ui.say(`\nResources: ${state.resources.map(r => `${r.name}: ${r.amount} ${r.unit}`).join(' | ')}\nDecisions: ${state.decisions}/${state.maxDecisions} | Turns: ${state.history.length}/${state.maxTurns}`);
 }
-const help = 'Type a question to investigate. Use /act ACTION because REASON to make a decision.\n/ask QUESTION also investigates. /evidence shows discoveries. /status shows resources.\n/brief repeats the situation. /finish starts reflection. /back returns to setup. /quit exits.\nYou have 3 decisions and 10 total turns; investigation uses a turn but no resources.';
+function currentScreen(ui, state) {
+  ui.clear();
+  const last = state.history.at(-1);
+  if (!last) { briefing(ui, state); return; }
+  ui.say(`\n=== ${state.challenge.title} ===\nGoal: ${state.challenge.goal}\n\nYour ${last.kind === 'act' ? 'decision' : 'question'}: ${last.input}\n\n${last.narrative}`);
+  for (const id of last.evidenceIds) {
+    const e = state.challenge.evidence.find(e => e.id === id);
+    ui.say(`Evidence: ${e.topic}: ${e.finding}`);
+  }
+  for (const change of last.changes) ui.say(`${state.resources[change.resource].name}: ${change.delta} (${change.reason})`);
+  status(ui, state);
+  ui.say('\n/ask QUESTION | /act ACTION because REASON | /help');
+}
+const help = 'Type a question to investigate. Use /act ACTION because REASON to make a decision.\n/ask QUESTION also investigates. /evidence shows discoveries. /status shows resources.\n/brief repeats the situation. /clear redraws the current turn. /finish starts reflection.\n/back returns to setup. /quit exits.\nYou have 3 decisions and 10 total turns; investigation uses a turn but no resources.';
 
 async function run({ input = process.stdin, output = process.stdout, args = process.argv.slice(2), ai, signal } = {}) {
   const ui = terminal(input, output);
@@ -62,6 +78,7 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
         try {
           const models = await ai.models();
           if (!models.length) throw new Error('No local models found. Install a chat model in Ollama first.');
+          ui.clear();
           ui.say('\nInstalled local models:\n' + models.map((m, i) => `${i + 1}. ${m}`).join('\n'));
           while (true) {
             const answer = await ui.ask('Select a model number:');
@@ -97,16 +114,19 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
       if (!models.includes(model)) { ui.say('Configured model is not installed locally.'); model = await chooseModel(); }
     } else model = await chooseModel();
 
+    let menuNotice = '';
     while (true) {
+      ui.clear();
       ui.say('\nChoose a challenge:\n' + engine.themes.map((t, i) => `${i + 1}. ${t}`).join('\n'));
+      if (menuNotice) { ui.say(menuNotice); menuNotice = ''; }
       const choice = await ui.ask('Challenge number, or /model to change models:');
       if (choice === '/model') { model = await chooseModel(); continue; }
-      if (!/^[1-6]$/.test(choice)) { ui.say('Choose a number from 1 to 6.'); continue; }
+      if (!/^[1-6]$/.test(choice)) { menuNotice = 'Choose a number from 1 to 6.'; continue; }
       let theme = engine.themes[Number(choice) - 1];
       if (choice === '6') {
         theme = await ui.ask('Describe your fictional situation:');
         if (theme === '/back') continue;
-        if (!theme) { ui.say('Enter a situation to generate.'); continue; }
+        if (!theme) { menuNotice = 'Enter a situation to generate.'; continue; }
       }
       let difficulty;
       while (true) {
@@ -118,6 +138,7 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
       const challenge = await attempt('Generating a fixed challenge', () => engine.generate(ai, model, theme, difficulty));
       if (!challenge) continue;
       let state = engine.start(challenge, difficulty);
+      ui.clear();
       briefing(ui, state);
       ui.say('\n' + help);
       let abandoned = false;
@@ -126,10 +147,12 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
         if (!answer) continue;
         if (answer === '/back') { abandoned = true; break; }
         if (answer === '/finish') break;
-        if (answer === '/help') { ui.say(help); continue; }
-        if (answer === '/status') { status(ui, state); continue; }
-        if (answer === '/brief') { briefing(ui, state); continue; }
+        if (answer === '/clear') { currentScreen(ui, state); continue; }
+        if (answer === '/help') { ui.clear(); ui.say(help); continue; }
+        if (answer === '/status') { ui.clear(); status(ui, state); continue; }
+        if (answer === '/brief') { ui.clear(); briefing(ui, state); continue; }
         if (answer === '/evidence') {
+          ui.clear();
           ui.say(state.revealed.length ? state.challenge.evidence.filter(e => state.revealed.includes(e.id)).map(e => `- ${e.topic}: ${e.finding}`).join('\n') : 'No evidence discovered yet. Ask a specific question.');
           continue;
         }
@@ -139,24 +162,22 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
         const next = await attempt(kind === 'act' ? 'Resolving your decision' : 'Investigating', () => engine.turn(ai, model, state, kind, text));
         if (!next) continue;
         state = next;
-        const last = state.history.at(-1);
-        ui.say('\n' + last.narrative);
-        for (const id of last.evidenceIds) {
-          const e = state.challenge.evidence.find(e => e.id === id);
-          ui.say(`Evidence — ${e.topic}: ${e.finding}`);
-        }
-        for (const change of last.changes) ui.say(`${state.resources[change.resource].name}: ${change.delta} (${change.reason})`);
-        status(ui, state);
+        currentScreen(ui, state);
       }
       if (abandoned) continue;
+      await ui.pause('Press Enter when you have read the result to start reflection.');
+      ui.clear();
+      ui.say(`\n=== ${state.challenge.title}: Reflection ===`);
       const reflection = await ui.ask('Reflection: What would you revise, and what remains uncertain? (Enter to skip, /back to setup)');
       if (reflection === '/back') continue;
       const review = await attempt('Reviewing your reasoning across five skills', () => engine.review(ai, model, state, reflection));
       if (!review) continue;
+      ui.clear();
       ui.say('\n=== REFLECTION & FEEDBACK ===\n' + review.outcome);
       for (const skill of review.skills) ui.say(`\n${skill.skill}\n${skill.feedback}\nTry next: ${skill.nextStep}`);
       ui.say(`\nStrengths:\n${review.strengths.map(x => '- ' + x).join('\n')}\n\nWays to improve:\n${review.improvements.map(x => '- ' + x).join('\n')}\n\nAnother approach: ${review.alternative}\n\nThink about: ${review.reflection}`);
       ui.say('\nSession complete. Choose another challenge or /quit.');
+      await ui.pause('Press Enter when you have read the feedback to choose another challenge.');
     }
   } catch (error) {
     if (error.message === 'EXIT' || signal?.aborted) ui.say('\nThanks for playing MindQuest.');
