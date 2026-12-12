@@ -17,8 +17,10 @@ Each business has its own products, starting cash, overhead, storage capacity, d
 11. Bottled drinks kiosk
 12. Egg and dairy stall
 13. Fresh fish stall
-14. School supplies kiosk
+14. Oil-based perfume shop
 15. Create your own business
+
+Option 14 sells oil-based, alcohol-free fragrances: fresh floral and warm amber 10 ml roll-ons, 30 ml perfume oil bottles, and discovery gift sets. Starting cash is 350 credits, daily overhead is 12 credits, and storage holds 80 sale units. Purchase costs include oil, bottles, labels and packaging. Each item is a finished retail unit; the game focuses on pricing, inventory, customer preferences and marketing. Its 30-day stock window is a simplified game setting rather than a real perfume expiry estimate.
 
 ## Run
 
