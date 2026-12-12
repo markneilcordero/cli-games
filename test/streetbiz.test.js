@@ -116,16 +116,20 @@ async function cli(lines, options = {}) {
   return { text, ok };
 }
 test('CLI completes five days, mentor advice, finance views and debrief with plain piped output', async () => {
-  const lines = ['1', '/ask How much should I reserve?', '/stock', '/status', '/ledger', '/clear'];
-  for (let day = 1; day <= 5; day++) lines.push('Buy 10 of each product at reference prices.', 'o');
-  lines.push('/quit');
-  const { text, ok } = await cli(lines);
-  assert.equal(ok, true);
-  assert.match(text, /BUSINESS MENTOR/);
-  assert.match(text, /DAY 5 RESULTS/);
-  assert.match(text, /Completed 5\/5 days/);
-  assert.match(text, /BUSINESS DEBRIEF/);
-  assert.doesNotMatch(text, /\x1b|Press Enter when/);
+  for (let i = 0; i < game.businesses.length; i++) {
+    // Exercise every menu entry, including two-digit selections and range errors.
+    const lines = [String(game.businesses.length + 1), String(i + 1), '/ask How much should I reserve?', '/stock', '/status', '/ledger', '/clear'];
+    for (let day = 1; day <= 5; day++) lines.push('Buy 10 of each product at reference prices.', 'o');
+    lines.push('/quit');
+    const { text, ok } = await cli(lines);
+    assert.equal(ok, true);
+    assert.ok(text.includes(`Choose a number from 1 to ${game.businesses.length}.`));
+    assert.ok(text.includes(`DAY 5 RESULTS: ${game.businesses[i].name}`));
+    assert.match(text, /BUSINESS MENTOR/);
+    assert.match(text, /Completed 5\/5 days/);
+    assert.match(text, /BUSINESS DEBRIEF/);
+    assert.doesNotMatch(text, /\x1b|Press Enter when/);
+  }
 });
 test('CLI retries failures, allows editing before purchase, and exits on EOF', async () => {
   const { text, ok } = await cli(['1', 'Buy ten units.', 'r', 'e', 'Try another plan.', 'o', '/finish', '/quit'], { failOnce: true });

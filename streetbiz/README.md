@@ -1,6 +1,24 @@
 # StreetBiz CLI
 
-Run a lemonade stand, neighborhood grocery, fruit stall, street snack cart, or flower stand for five trading days. A local Ollama model creates daily events, interprets your written plans, answers business questions, and reviews your decisions. The game calculates the accounts and inventory.
+Choose from 15 small businesses and run one for five trading days. A local Ollama model creates daily events, interprets your written plans, answers business questions, and reviews your decisions. The game calculates the accounts and inventory.
+
+Each business has its own products, starting cash, overhead, storage capacity, demand and shelf lives:
+
+1. Lemonade stand
+2. Neighborhood grocery
+3. Fruit stall
+4. Street snack cart
+5. Flower stand
+6. Coffee cart
+7. Bakery stall
+8. Vegetable stall
+9. Barbecue stand
+10. Ice cream cart
+11. Bottled drinks kiosk
+12. Egg and dairy stall
+13. Fresh fish stall
+14. School supplies kiosk
+15. Household essentials stall
 
 ## Run
 
@@ -69,4 +87,4 @@ Ollama cannot directly change cash, invent stock, or override these accounting r
 node --test test/streetbiz.test.js test/mindquest.test.js
 ```
 
-Tests cover all five businesses, exact accounts, stock carryover, expiry, oldest-first sales, price effects, marketing limits, rejected plans, retries, editing, complete CLI play, and interactive screen transitions. Automated tests use mocked models; live model quality depends on Ollama and hardware.
+Tests cover all 15 businesses through five-day engine and CLI runs, menu range errors, exact accounts, stock carryover, expiry, oldest-first sales, price effects, marketing limits, rejected plans, retries, editing, and interactive screen transitions. Automated tests use mocked models; live model quality depends on Ollama and hardware.

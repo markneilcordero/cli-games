@@ -94,8 +94,9 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
       if (notice) { ui.say(notice); notice = ''; }
       const choice = await ui.ask('Business number, or /model to change models:');
       if (choice === '/model') { model = await chooseModel(); continue; }
-      if (!/^[1-5]$/.test(choice)) { notice = 'Choose a number from 1 to 5.'; continue; }
-      let state = game.start(Number(choice) - 1);
+      const selection = /^\d+$/.test(choice) ? Number(choice) - 1 : -1;
+      if (!Number.isSafeInteger(selection) || selection < 0 || selection >= game.businesses.length) { notice = `Choose a number from 1 to ${game.businesses.length}.`; continue; }
+      let state = game.start(selection);
       let abandoned = false, finished = false;
       while (state.day <= state.days && state.cash >= state.business.overhead && !finished) {
         const today = await attempt(`Preparing day ${state.day}`, () => game.generateEvent(ai, model, state));
