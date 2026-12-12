@@ -1,6 +1,6 @@
 # StreetBiz CLI
 
-Choose from 15 small businesses and run one for five trading days. A local Ollama model creates daily events, interprets your written plans, answers business questions, and reviews your decisions. The game calculates the accounts and inventory.
+Choose from 14 preset small businesses or create your own with option 15, then run one for five trading days. A local Ollama model creates daily events, interprets your written plans, answers business questions, and reviews your decisions. The game calculates the accounts and inventory.
 
 Each business has its own products, starting cash, overhead, storage capacity, demand and shelf lives:
 
@@ -18,7 +18,7 @@ Each business has its own products, starting cash, overhead, storage capacity, d
 12. Egg and dairy stall
 13. Fresh fish stall
 14. School supplies kiosk
-15. Household essentials stall
+15. Create your own business
 
 ## Run
 
@@ -34,6 +34,12 @@ node streetbiz.js --model qwen3.5:4b
 Also available as **streetbiz** in `node index.js`, or through `npm run streetbiz`. Uses MindQuest's loopback-only Ollama connection and terminal display. `OLLAMA_MODEL` and `OLLAMA_BASE_URL` work the same way. No models are downloaded automatically. Responses can take up to three minutes on CPU.
 
 ## Play
+
+Select **15. Create your own business** to describe a shop or stall, its location and products. At the separate budget prompt, enter an exact amount from 10 to 10000 credits (up to two decimal places), or press Enter to let Ollama propose one. An explicit budget overrides any budget mentioned in the description and is enforced by the game. Ollama proposes 1-4 products, costs, reference prices, demand, shelf lives, storage capacity and daily overhead. The setup is validated for unique products, positive margins, storage for a starter stock of 10 units per product, and enough cash for that stock plus five days of overhead. These checks do not guarantee profit; an unaffordable generated setup must be regenerated or revised.
+
+Review the generated setup before choosing **play**, **edit description**, **regenerate**, or `/back`. Money amounts in the preview are displayed in credits. Custom businesses start with empty stock and use the same trading rules as presets. Setups remain in memory for the current run; they are not saved. Generation errors offer retry, model selection, or cancellation back to the menu.
+
+The game balances generated reference prices to leave a margin for overhead and ensures storage for starter stock. With an explicit budget, generation limits costs to fit it; with an automatic budget, the game raises the proposed cash if needed to fund starter stock and five days of overhead. The preview shows the final balanced setup. Actual profit still depends on your decisions and daily events.
 
 Choose a business. Each morning, read the local event, customer comment, and demand conditions, then write a plan:
 
@@ -63,7 +69,7 @@ After five days, or when cash cannot cover daily overhead, review pricing and ma
 
 ## Simulation rules
 
-All displayed money is fictional **credits**, with integer cents used internally. Product costs and daily overhead are fixed by the business preset. Loans, staff, new products, supplier negotiation and upgrades are not implemented; asking the model for these does not add them to the game.
+All displayed money is fictional **credits**, with integer cents used internally. Product costs and daily overhead are fixed by the selected or confirmed business setup. Loans, staff, new products, supplier negotiation and upgrades are not implemented during trading; asking the model for these does not add them to the game.
 
 Daily event demand ranges from 50% to 150% for each product. Potential demand is:
 
@@ -87,4 +93,4 @@ Ollama cannot directly change cash, invent stock, or override these accounting r
 node --test test/streetbiz.test.js test/mindquest.test.js
 ```
 
-Tests cover all 15 businesses through five-day engine and CLI runs, menu range errors, exact accounts, stock carryover, expiry, oldest-first sales, price effects, marketing limits, rejected plans, retries, editing, and interactive screen transitions. Automated tests use mocked models; live model quality depends on Ollama and hardware.
+Tests cover all 14 presets and custom businesses through five-day engine and CLI runs, custom setup validation, preview/edit/regenerate/cancel flows, menu range errors, exact accounts, stock carryover, expiry, oldest-first sales, price effects, marketing limits, rejected plans, retries, editing, and interactive screen transitions. Automated tests use mocked models; live model quality depends on Ollama and hardware.

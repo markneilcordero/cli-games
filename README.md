@@ -2,7 +2,7 @@
 
 # StreetBiz CLI
 
-Choose from 15 small businesses, including a lemonade stand, neighborhood grocery, coffee cart, bakery stall and fresh fish stall, with a local Ollama model. Plan purchases, prices and marketing, then review daily sales, spoilage and profit.
+Choose from 14 small businesses, including a lemonade stand, neighborhood grocery, coffee cart, bakery stall and fresh fish stall, or use option 15 to create your own with a local Ollama model. Plan purchases, prices and marketing, then review daily sales, spoilage and profit.
 
 Run `node streetbiz.js`, or choose **streetbiz** from the game launcher. See [StreetBiz instructions](streetbiz/README.md).
 

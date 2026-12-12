@@ -98,6 +98,7 @@ test('LLM event and plan validation reject contradictions without mutation', asy
 function mockAI({ failOnce = false } = {}) {
   let failed = false;
   return { models: async () => ['local'], chat: async (model, schema, instructions, data) => {
+    if (schema.properties.products) return customDefinition();
     if (schema.properties.customerComment) return event(data);
     if (schema.properties.items) {
       if (failOnce && !failed) { failed = true; throw new Error('Temporary model failure'); }
@@ -112,24 +113,112 @@ async function cli(lines, options = {}) {
   const input = Readable.from([lines.join('\n') + '\n']);
   const output = new Writable({ write(c, e, cb) { text += c; cb(); } });
   if (options.tty) { input.isTTY = true; output.isTTY = true; }
-  const ok = await run({ input, output, args: ['--model', 'local'], ai: mockAI(options) });
+  const ok = await run({ input, output, args: ['--model', 'local'], ai: options.ai || mockAI(options) });
   return { text, ok };
 }
 test('CLI completes five days, mentor advice, finance views and debrief with plain piped output', async () => {
   for (let i = 0; i < game.businesses.length; i++) {
     // Exercise every menu entry, including two-digit selections and range errors.
-    const lines = [String(game.businesses.length + 1), String(i + 1), '/ask How much should I reserve?', '/stock', '/status', '/ledger', '/clear'];
+    const lines = [String(game.businesses.length + 2), String(i + 1), '/ask How much should I reserve?', '/stock', '/status', '/ledger', '/clear'];
     for (let day = 1; day <= 5; day++) lines.push('Buy 10 of each product at reference prices.', 'o');
     lines.push('/quit');
     const { text, ok } = await cli(lines);
     assert.equal(ok, true);
-    assert.ok(text.includes(`Choose a number from 1 to ${game.businesses.length}.`));
+    assert.ok(text.includes(`Choose a number from 1 to ${game.businesses.length + 1}.`));
     assert.ok(text.includes(`DAY 5 RESULTS: ${game.businesses[i].name}`));
     assert.match(text, /BUSINESS MENTOR/);
     assert.match(text, /Completed 5\/5 days/);
     assert.match(text, /BUSINESS DEBRIEF/);
     assert.doesNotMatch(text, /\x1b|Press Enter when/);
   }
+});
+
+function customDefinition() {
+  return { name: 'Weekend plant stall', setting: 'A plant stall beside the weekend market.', cash: 20000, overhead: 800, capacity: 100, products: [
+    { id: 'herb-pot', name: 'Herb pots', cost: 100, marketPrice: 250, baseDemand: 20, shelfLife: 30 },
+    { id: 'seed-pack', name: 'Seed packs', cost: 50, marketPrice: 120, baseDemand: 30, shelfLife: 30 }
+  ] };
+}
+test('custom setups reject invalid products, margins, budgets and capacity', () => {
+  assert.deepEqual(game.validateBusiness(customDefinition()), customDefinition());
+  for (const mutate of [
+    b => b.products[1].id = b.products[0].id,
+    b => b.products[1].name = b.products[0].name.toUpperCase(),
+    b => b.products[0].id = 'Not a usable ID',
+    b => b.products[0].marketPrice = b.products[0].cost,
+    b => b.products[0].shelfLife = 0,
+    b => b.cash = 1000,
+    b => { b.products.push({ ...b.products[0], id: 'third', name: 'Third product' }); b.capacity = 20; },
+    b => { b.products.forEach(p => p.marketPrice = p.cost + 1); },
+    b => b.loan = 10000
+  ]) {
+    const definition = customDefinition(); mutate(definition);
+    assert.throws(() => game.startBusiness(definition));
+  }
+});
+test('custom definitions run through the same five-day accounting without modifying the setup', () => {
+  const definition = customDefinition(); const before = structuredClone(definition);
+  let state = game.startBusiness(definition);
+  for (let day = 1; day <= 5; day++) {
+    state.event = event(state);
+    state = game.openDay(state, plan(state), 'Buy modestly to learn demand.');
+    assert.equal(game.totals(state).profit, state.ledger.reduce((sum, r) => sum + r.profit, 0));
+  }
+  assert.equal(state.day, 6); assert.deepEqual(definition, before);
+});
+test('option 15 supports preview, regeneration, editing, and a full custom run', async () => {
+  const descriptions = []; const fallback = mockAI();
+  const ai = { ...fallback, chat: async (model, schema, instructions, data) => {
+    if (schema.properties.products) { descriptions.push(data.description); return customDefinition(); }
+    return fallback.chat(model, schema, instructions, data);
+  } };
+  const lines = ['15', 'A weekend plant stall.', '', 'r', 'e', 'A herb and seed stall near the park.', '', 'p'];
+  for (let day = 1; day <= 5; day++) lines.push('Buy ten of each product.', 'o');
+  lines.push('/quit');
+  const { text, ok } = await cli(lines, { ai });
+  assert.equal(ok, true);
+  assert.deepEqual(descriptions, ['A weekend plant stall.', 'A weekend plant stall.', 'A herb and seed stall near the park.']);
+  assert.match(text, /15\. Create your own business/);
+  assert.doesNotMatch(text, /Household essentials stall/);
+  assert.match(text, /CUSTOM BUSINESS PREVIEW/);
+  assert.match(text, /DAY 5 RESULTS: Weekend plant stall/);
+  assert.match(text, /Completed 5\/5 days/);
+});
+test('invalid custom generation can retry and preview cancellation never starts trading', async () => {
+  let generations = 0, tradingCalls = 0;
+  const fallback = mockAI();
+  const ai = { ...fallback, chat: async (model, schema, instructions, data) => {
+    if (schema.properties.products) {
+      const business = customDefinition();
+      if (++generations === 1) business.products[1].id = business.products[0].id;
+      return business;
+    }
+    tradingCalls++;
+    return fallback.chat(model, schema, instructions, data);
+  } };
+  const { text, ok } = await cli(['15', 'A plant stall', '', 'r', '/back', '/quit'], { ai });
+  assert.equal(ok, true); assert.equal(generations, 2); assert.equal(tradingCalls, 0);
+  assert.match(text, /unique product names/);
+  assert.match(text, /CUSTOM BUSINESS PREVIEW/);
+  const cancelled = await cli(['15', '/back', '/quit']);
+  assert.doesNotMatch(cancelled.text, /Preparing day 1/);
+});
+test('custom budgets use exact cents and override model mistakes without bypassing affordability checks', async () => {
+  assert.equal(game.parseBudget('200'), 20000);
+  assert.equal(game.parseBudget('125.05'), 12505);
+  for (const value of ['-10', '9.99', '10000.01', '1e3', '200.001', 'abc']) assert.throws(() => game.parseBudget(value));
+  const ai = { chat: async () => ({ ...customDefinition(), cash: 15000 }) };
+  const definition = await game.generateBusiness(ai, 'local', 'A plant stall', 20000);
+  assert.equal(definition.cash, 20000);
+  const weakEconomy = { ...customDefinition(), cash: 1000, capacity: 20 };
+  weakEconomy.products.forEach(p => p.marketPrice = p.cost);
+  const balanced = await game.generateBusiness({ chat: async () => weakEconomy }, 'local', 'A plant stall');
+  assert.ok(balanced.cash >= balanced.overhead * 5 + balanced.products.reduce((sum, p) => sum + p.cost * 10, 0));
+  assert.ok(balanced.products.reduce((sum, p) => sum + p.baseDemand * (p.marketPrice - p.cost), 0) > balanced.overhead);
+  await assert.rejects(game.generateBusiness(ai, 'local', 'A plant stall', 1000), /starting cash/);
+  const { text } = await cli(['15', 'A plant stall', 'bad', '200.05', 'p', '/finish', '/quit']);
+  assert.match(text, /with up to two decimal places/);
+  assert.match(text, /Cash: 200\.05 credits/);
 });
 test('CLI retries failures, allows editing before purchase, and exits on EOF', async () => {
   const { text, ok } = await cli(['1', 'Buy ten units.', 'r', 'e', 'Try another plan.', 'o', '/finish', '/quit'], { failOnce: true });

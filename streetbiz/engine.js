@@ -18,9 +18,10 @@ const businesses = [
   { name: 'Bottled drinks kiosk', setting: 'A small drinks kiosk beside a busy outdoor sports court', cash: 16000, overhead: 600, capacity: 150, products: [product('water', 'Water bottles', 40, 100, 40, 30), product('juice', 'Juice bottles', 80, 170, 25, 7), product('sports-drink', 'Sports drink bottles', 110, 220, 20, 30)] },
   { name: 'Egg and dairy stall', setting: 'A neighborhood market stall selling everyday breakfast supplies', cash: 24000, overhead: 900, capacity: 120, products: [product('egg-cartons', 'Egg cartons', 180, 280, 25, 7), product('yogurt', 'Yogurt cups', 70, 150, 25, 3), product('cheese', 'Cheese packs', 140, 250, 15, 5)] },
   { name: 'Fresh fish stall', setting: 'An early morning fish stall at a local wet market', cash: 30000, overhead: 1600, capacity: 90, products: [product('fish', 'Fresh fish portions', 300, 520, 25, 1), product('shrimp', 'Shrimp packs', 350, 600, 18, 1), product('dried-fish', 'Dried fish bags', 120, 240, 20, 7)] },
-  { name: 'School supplies kiosk', setting: 'A small school supplies kiosk near a school entrance', cash: 18000, overhead: 700, capacity: 150, products: [product('notebooks', 'Notebooks', 80, 160, 25, 30), product('pens', 'Pen packs', 50, 120, 30, 30), product('pencils', 'Pencil packs', 40, 100, 25, 30)] },
-  { name: 'Household essentials stall', setting: 'A weekend market stall selling practical household supplies', cash: 24000, overhead: 900, capacity: 130, products: [product('soap', 'Soap packs', 90, 180, 25, 30), product('sponges', 'Sponge packs', 50, 120, 20, 30), product('trash-bags', 'Trash bag rolls', 100, 200, 20, 30)] }
+  { name: 'School supplies kiosk', setting: 'A small school supplies kiosk near a school entrance', cash: 18000, overhead: 700, capacity: 150, products: [product('notebooks', 'Notebooks', 80, 160, 25, 30), product('pens', 'Pen packs', 50, 120, 30, 30), product('pencils', 'Pencil packs', 40, 100, 25, 30)] }
 ];
+const shortText = { type: 'string', minLength: 1, maxLength: 80 };
+const businessSchema = object({ name: shortText, setting: text, cash: integer(1000, 1000000), overhead: integer(100, 10000), capacity: integer(20, 200), products: array(object({ id: shortText, name: shortText, cost: integer(1, 10000), marketPrice: integer(2, 50000), baseDemand: integer(10, 80), shelfLife: integer(1, 30) }), 1, 4) });
 const eventSchema = object({ title: text, situation: text, customerComment: text, demand: array(object({ id: text, percent: integer(50, 150) }), 1, 4) });
 const planSchema = object({ items: array(object({ id: text, buy: integer(0, 200), price: integer(1, 100000) }), 1, 4), marketing: integer(0, 100000), limitations: array(text, 0, 3) });
 const adviceSchema = object({ answer: text });
@@ -29,8 +30,54 @@ const money = cents => (cents / 100).toFixed(2);
 const stock = (state, id) => state.inventory.filter(b => b.id === id).reduce((sum, b) => sum + b.quantity, 0);
 function start(index) {
   if (!businesses[index]) throw new Error('Choose an available business.');
-  const business = structuredClone(businesses[index]);
+  return startBusiness(businesses[index]);
+}
+function validateBusiness(business) {
+  validate(business, businessSchema);
+  const products = business.products;
+  if (products.some(p => !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p.id)) || new Set(products.map(p => p.id)).size !== products.length || new Set(products.map(p => p.name.trim().toLowerCase())).size !== products.length) throw new Error('Business needs unique product names and lowercase product IDs. Regenerate or edit the description.');
+  if (products.some(p => p.marketPrice <= p.cost)) throw new Error('Reference selling prices must exceed purchase costs. Regenerate or edit the description.');
+  const starterCost = products.reduce((sum, p) => sum + 10 * p.cost, 0);
+  if (business.capacity < products.length * 10 || business.cash < business.overhead * 5 + starterCost) throw new Error('Business needs space for 10 units of each product and starting cash for that stock plus five days of overhead. Regenerate or edit the description.');
+  if (products.reduce((sum, p) => sum + p.baseDemand * (p.marketPrice - p.cost), 0) <= business.overhead) throw new Error('Reference demand must offer a chance to cover daily overhead. Regenerate or edit the description.');
+  return business;
+}
+function startBusiness(definition) {
+  const business = structuredClone(validateBusiness(definition));
   return { business, initialCash: business.cash, cash: business.cash, day: 1, days: 5, inventory: [], event: null, ledger: [] };
+}
+function parseBudget(value) {
+  if (!/^\d{1,5}(?:\.\d{1,2})?$/.test(value)) throw new Error('Use an amount from 10 to 10000 credits, with up to two decimal places.');
+  const [whole, fraction = ''] = value.split('.');
+  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  if (cents < 1000 || cents > 1000000) throw new Error('Starting budget must be from 10 to 10000 credits.');
+  return cents;
+}
+async function generateBusiness(ai, model, description, budget = null) {
+  if (typeof description !== 'string' || !description.trim() || description.length > 4000) throw new Error('Describe your business in 1-4000 characters.');
+  if (budget !== null && (!Number.isInteger(budget) || budget < 1000 || budget > 1000000)) throw new Error('Starting budget must be from 10 to 10000 credits.');
+  const generationSchema = structuredClone(businessSchema);
+  if (budget !== null) {
+    generationSchema.properties.cash = integer(budget, budget);
+    // Reserve at most half the budget for five days of overhead, and half for
+    // ten units of each of up to four products, even with a small local model.
+    generationSchema.properties.overhead.maximum = Math.min(10000, Math.floor(budget / 10));
+    generationSchema.properties.products.items.properties.cost.maximum = Math.min(10000, Math.floor(budget / 80));
+    generationSchema.properties.capacity.minimum = 40;
+  }
+  const business = await ai.chat(model, generationSchema,
+    'Create a fictional small retail business from the player description for a five-day simulation. Honor requested names, products, location and budget where feasible. Use 1-4 tangible ready-to-sell products, unique lowercase-hyphen product IDs, and realistic short names. All money fields are INTEGER CENTS: 100 cents = 1 credit. cost and marketPrice are per unit; marketPrice must exceed cost. capacity is total units across products, 20-200 and at least 10 times the product count. baseDemand is normal daily units, 10-80 per product. shelfLife is days from purchase including purchase day, 1-30. Starting cash must cover five days of overhead PLUS ten units of EVERY product. Sum of baseDemand * (marketPrice-cost) must exceed overhead. Prefer affordable, modest costs and overhead. No loans, services, hiring, recipes or equipment mechanics; represent prepared goods as complete units. The user reviews this setup before playing. Keep setting under 80 words.',
+    { description, startingCashCents: budget, budgetInstruction: 'If startingCashCents is supplied, it overrides any budget mentioned in the description. Fit all costs and five days of overhead into that exact budget.' });
+  validate(business, businessSchema);
+  if (budget !== null) business.cash = budget;
+  // Balance the proposed economy in code: small models often miss arithmetic
+  // constraints even when the returned fields all match the JSON schema.
+  const totalDemand = business.products.reduce((sum, p) => sum + p.baseDemand, 0);
+  const margin = Math.floor(business.overhead / totalDemand) + 1;
+  for (const p of business.products) p.marketPrice = Math.max(p.marketPrice, p.cost + margin);
+  business.capacity = Math.max(business.capacity, business.products.length * 10);
+  if (budget === null) business.cash = Math.max(business.cash, business.overhead * 5 + business.products.reduce((sum, p) => sum + 10 * p.cost, 0));
+  return validateBusiness(business);
 }
 function context(state) {
   return { ...state, units: 'All money values are integer cents. Display amounts to the player in credits (100 cents = 1 credit). Prices are per unit. No loans, hiring, new products, discounts, upgrades, or supplier negotiation are implemented. Daily overhead is fixed. Only purchasing existing products, setting prices, and marketing can be enacted.', rules: 'Demand = floor(baseDemand * eventPercent/100 * max(0, 2 - price/marketPrice) * (1 + min(50, floor(marketingCents/100))/100)), capped at 200 units per product. Reference price is marketPrice. At twice reference price demand is zero. Marketing adds one percentage point per credit, capped at 50. Sales cannot exceed stock. Oldest stock sells first. Stock expires at the end of purchase day + shelfLife - 1. All purchases, marketing and overhead must be affordable before sales. Storage capacity applies before sales. Cash receives sales revenue; daily profit subtracts cost of units sold, spoiled stock, marketing and overhead. Unsold unexpired stock is valued at purchase cost.' };
@@ -119,4 +166,4 @@ async function review(ai, model, state) {
     'Debrief this fictional small-business simulation. Use the actual ledger and decisions, with money converted from cents to credits. Discuss pricing and margins, inventory and spoilage, cash flow versus profit, customer clues, and planning. Give specific improvements with tradeoffs. Do not invent sales, expenses, choices, or personality scores. If no days were played say there is insufficient evidence to assess decisions. Inventory is valued at cost, not guaranteed resale proceeds. Keep the whole response under 400 words.', { state: context(state), totals: totals(state) });
   return validate(result, reviewSchema);
 }
-module.exports = { businesses, start, stock, money, eventSchema, planSchema, reviewSchema, generateEvent, interpret, checkPlan, openDay, totals, ask, review };
+module.exports = { businesses, businessSchema, validateBusiness, generateBusiness, parseBudget, startBusiness, start, stock, money, eventSchema, planSchema, reviewSchema, generateEvent, interpret, checkPlan, openDay, totals, ask, review };

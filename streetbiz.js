@@ -83,6 +83,53 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
         }
       }
     }
+    async function customBusiness() {
+      async function askBudget(current = null) {
+        while (true) {
+          const value = await ui.ask(`Starting budget in credits [${current === null ? 'Ollama proposes' : money(current)}]; Enter keeps this, auto lets Ollama propose, /back cancels:`);
+          if (value === '/back') return '/back';
+          if (!value) return current;
+          if (value.toLowerCase() === 'auto') return null;
+          try { return game.parseBudget(value); } catch (error) { ui.say(error.message); }
+        }
+      }
+      ui.clear();
+      ui.say('\nCREATE YOUR OWN BUSINESS\nDescribe its name, location, and products. Set an exact starting budget in the next prompt, or leave it to Ollama.\nThis game supports shops and stalls selling 1-4 products. /back returns to the menu.');
+      let description = await ui.ask('What business would you like to run?');
+      if (description === '/back') return null;
+      let budget = await askBudget();
+      if (budget === '/back') return null;
+      while (true) {
+        if (!description) {
+          description = await ui.ask('Enter a business description, or /back:');
+          if (description === '/back') return null;
+          continue;
+        }
+        const definition = await attempt('Creating your custom business', () => game.generateBusiness(ai, model, description, budget));
+        if (!definition) return null;
+        const proposed = game.startBusiness(definition);
+        ui.clear(); ui.say(`\n=== CUSTOM BUSINESS PREVIEW ===\n${definition.name}\n${definition.setting}\n`);
+        finances(ui, proposed); inventory(ui, proposed);
+        ui.say('\nTypical daily demand: ' + definition.products.map(p => `${p.name}: ${p.baseDemand} units`).join(' | '));
+        ui.say('\nStarting stock is empty. Reference prices include a margin to make covering overhead possible; profit is not guaranteed. Review the proposed setup before playing.');
+        while (true) {
+          const answer = (await ui.ask('[p]lay, [e]dit description, [r]egenerate, or /back:')).toLowerCase();
+          if (answer === '/back') return null;
+          if (answer === 'p' || answer === 'play') return proposed;
+          if (answer === 'r' || answer === 'regenerate') break;
+          if (answer === 'e' || answer === 'edit') {
+            ui.say('Current description: ' + description);
+            const edited = await ui.ask('Enter the revised description (Enter keeps current), or /back:');
+            if (edited === '/back') return null;
+            description = edited || description;
+            budget = await askBudget(budget);
+            if (budget === '/back') return null;
+            break;
+          }
+          ui.say('Choose play, edit, regenerate, or /back.');
+        }
+      }
+    }
     if (model) {
       const models = await attempt('Checking installed models', () => ai.models());
       if (!models) return;
@@ -90,13 +137,15 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
     } else model = await chooseModel();
     let notice = '';
     while (true) {
-      ui.clear(); ui.say('\nChoose your business:\n' + game.businesses.map((b, i) => `${i + 1}. ${b.name} | Starting cash: ${money(b.cash)} credits`).join('\n'));
+      const optionCount = game.businesses.length + 1;
+      ui.clear(); ui.say('\nChoose your business:\n' + game.businesses.map((b, i) => `${i + 1}. ${b.name} | Starting cash: ${money(b.cash)} credits`).join('\n') + `\n${optionCount}. Create your own business`);
       if (notice) { ui.say(notice); notice = ''; }
       const choice = await ui.ask('Business number, or /model to change models:');
       if (choice === '/model') { model = await chooseModel(); continue; }
       const selection = /^\d+$/.test(choice) ? Number(choice) - 1 : -1;
-      if (!Number.isSafeInteger(selection) || selection < 0 || selection >= game.businesses.length) { notice = `Choose a number from 1 to ${game.businesses.length}.`; continue; }
-      let state = game.start(selection);
+      if (!Number.isSafeInteger(selection) || selection < 0 || selection >= optionCount) { notice = `Choose a number from 1 to ${optionCount}.`; continue; }
+      let state = selection === game.businesses.length ? await customBusiness() : game.start(selection);
+      if (!state) continue;
       let abandoned = false, finished = false;
       while (state.day <= state.days && state.cash >= state.business.overhead && !finished) {
         const today = await attempt(`Preparing day ${state.day}`, () => game.generateEvent(ai, model, state));
