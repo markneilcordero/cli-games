@@ -1,7 +1,9 @@
 {
   "scripts": {
     "mindquest": "node mindquest.js",
-    "test:mindquest": "node --test test/mindquest.test.js"
+    "test:mindquest": "node --test test/mindquest.test.js",
+    "streetbiz": "node streetbiz.js",
+    "test:streetbiz": "node --test test/streetbiz.test.js"
   },
   "dependencies": {
     "inquirer": "^12.4.2"

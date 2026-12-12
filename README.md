@@ -1,5 +1,11 @@
 
 
+# StreetBiz CLI
+
+Run a lemonade stand, neighborhood grocery, fruit stall, snack cart, or flower stand with a local Ollama model. Plan purchases, prices and marketing, then review daily sales, spoilage and profit.
+
+Run `node streetbiz.js`, or choose **streetbiz** from the game launcher. See [StreetBiz instructions](streetbiz/README.md).
+
 # MindQuest CLI
 
 Practice decision making, logical deduction, planning, critical thinking, and systems thinking through local Ollama simulations.

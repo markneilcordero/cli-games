@@ -191,4 +191,4 @@ if (require.main === module) {
   process.once('SIGINT', stop);
   run({ signal: controller.signal }).then(ok => { process.removeListener('SIGINT', stop); if (ok === false) process.exitCode = 1; });
 }
-module.exports = { run, clean };
+module.exports = { run, clean, terminal };

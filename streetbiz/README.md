@@ -1,0 +1,72 @@
+# StreetBiz CLI
+
+Run a lemonade stand, neighborhood grocery, fruit stall, street snack cart, or flower stand for five trading days. A local Ollama model creates daily events, interprets your written plans, answers business questions, and reviews your decisions. The game calculates the accounts and inventory.
+
+## Run
+
+Requires Node.js 22+ and Ollama running locally with an installed chat model. No new dependencies.
+
+```powershell
+cd C:\xampp\htdocs\cli-games
+node streetbiz.js
+# Or pick an installed model directly:
+node streetbiz.js --model qwen3.5:4b
+```
+
+Also available as **streetbiz** in `node index.js`, or through `npm run streetbiz`. Uses MindQuest's loopback-only Ollama connection and terminal display. `OLLAMA_MODEL` and `OLLAMA_BASE_URL` work the same way. No models are downloaded automatically. Responses can take up to three minutes on CPU.
+
+## Play
+
+Choose a business. Each morning, read the local event, customer comment, and demand conditions, then write a plan:
+
+```text
+Buy 40 lemonade cups and 20 iced tea cups.
+```
+
+Enter the whole plan on **one line**, for example:
+
+```text
+Buy 40 lemonade cups at a selling price of 1.50 credits and 20 iced tea cups at 1.20. Spend 2 credits on marketing because the park is busy today.
+```
+
+The model turns it into proposed quantities, prices, and marketing. Review every amount, then choose **open** or **edit**. Purchases mean additional units, not target stock levels. Unspecified details are proposals; the confirmation screen is authoritative. Plan costs and daily receipts are calculated by the game rather than written by the model. No cash is spent before you open.
+
+- `/ask QUESTION`: ask your business mentor; does not advance the day or spend money.
+- `/stock`: inspect quantities, purchase costs, reference prices and expiry dates.
+- `/status`: review cash, inventory value, profit and overhead.
+- `/ledger`: review completed days.
+- `/clear`: redraw today's dashboard; `/help`: show instructions.
+- `/finish`: end early and get feedback; `/back`: discard this business and select another.
+- `/quit`, Ctrl+C or end of input: exit.
+
+Interactive screens clear between stages. Day results and the final debrief wait for Enter before continuing. Terminal scrollback remains available. Piped input and redirected output have no clearing or reading pauses.
+
+After five days, or when cash cannot cover daily overhead, review pricing and margins, stock and spoilage, cash flow, customer needs, and planning. Sessions are held in memory; exiting or choosing another business discards progress.
+
+## Simulation rules
+
+All displayed money is fictional **credits**, with integer cents used internally. Product costs and daily overhead are fixed by the business preset. Loans, staff, new products, supplier negotiation and upgrades are not implemented; asking the model for these does not add them to the game.
+
+Daily event demand ranges from 50% to 150% for each product. Potential demand is:
+
+```text
+floor(base demand * event percentage / 100
+      * max(0, 2 - selling price / reference price)
+      * (1 + marketing boost / 100))
+```
+
+Demand is capped at 200 per product; marketing adds one percentage point per whole credit, capped at 50. At the reference price the price multiplier is 1; at twice the reference price demand is zero. Sales are limited by available stock. These transparent, simplified rules are game mechanics, not market predictions.
+
+Purchases, marketing and overhead must be affordable **before sales**. Storage limits apply before opening. Oldest stock sells first. A shelf life of one day means unsold units spoil that evening; other stock carries over until its expiry day.
+
+Daily profit = revenue - cost of units sold - spoiled stock at cost - marketing - overhead. Purchases reduce cash immediately; unsold, unexpired inventory remains an asset valued at purchase cost. Total profit is closing cash plus inventory value minus starting cash. Inventory value does not guarantee future resale proceeds.
+
+Ollama cannot directly change cash, invent stock, or override these accounting rules. Model output is validated and failed requests can be retried or cancelled without committing a trading day. Narrative quality, plan interpretation, and feedback still depend on the chosen model.
+
+## Verify
+
+```powershell
+node --test test/streetbiz.test.js test/mindquest.test.js
+```
+
+Tests cover all five businesses, exact accounts, stock carryover, expiry, oldest-first sales, price effects, marketing limits, rejected plans, retries, editing, complete CLI play, and interactive screen transitions. Automated tests use mocked models; live model quality depends on Ollama and hardware.

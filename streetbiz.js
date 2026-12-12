@@ -1,0 +1,176 @@
+#!/usr/bin/env node
+const { terminal } = require('./mindquest');
+const { client } = require('./mindquest/ollama');
+const game = require('./streetbiz/engine');
+const { money } = game;
+const help = 'Write a daily plan, for example: Buy 40 lemonade cups, price them at 1.50 credits, and spend 2 credits on marketing.\nReview the quantities and prices before opening. Unspecified details become proposed defaults.\n/ask QUESTION talks to your business mentor. /stock shows products and shelf life.\n/status shows finances. /ledger shows daily accounts. /clear refreshes the dashboard.\n/finish ends the run for feedback. /back chooses another business. /quit exits.';
+function finances(ui, state) {
+  const t = game.totals(state);
+  ui.say(`Cash: ${money(state.cash)} credits | Inventory at cost: ${money(t.inventoryValue)}\nProfit so far: ${money(t.profit)} | Revenue: ${money(t.revenue)}\nDaily overhead: ${money(state.business.overhead)} | Storage: ${state.inventory.reduce((s, b) => s + b.quantity, 0)}/${state.business.capacity} units`);
+}
+function inventory(ui, state) {
+  for (const p of state.business.products) {
+    const batches = state.inventory.filter(b => b.id === p.id).map(b => `${b.quantity} expire after day ${b.expires}`).join('; ');
+    ui.say(`${p.name} [${p.id}]\nStock: ${game.stock(state, p.id)} | Unit cost: ${money(p.cost)} | Reference price: ${money(p.marketPrice)} | Shelf life: ${p.shelfLife} day(s)${batches ? '\nBatches: ' + batches : ''}`);
+  }
+}
+function dashboard(ui, state) {
+  ui.clear();
+  ui.say(`\nSTREETBIZ | ${state.business.name} | Day ${Math.min(state.day, state.days)}/${state.days}\n${state.business.setting}\n`);
+  finances(ui, state);
+  if (state.event) {
+    ui.say(`\nTODAY: ${state.event.title}\n${state.event.situation}\nCustomer: "${state.event.customerComment}"`);
+    ui.say('Demand conditions: ' + state.event.demand.map(d => `${state.business.products.find(p => p.id === d.id).name}: ${d.percent}%`).join(' | '));
+  }
+  ui.say('\nPRODUCTS (credits per unit)');
+  inventory(ui, state);
+  ui.say('\nWrite your plan, or use /ask, /stock, /ledger, /help, /finish.');
+}
+function dayReport(ui, state) {
+  const r = state.ledger.at(-1);
+  ui.clear(); ui.say(`\n=== DAY ${r.day} RESULTS: ${state.business.name} ===`);
+  for (const sale of r.sales) {
+    const p = state.business.products.find(p => p.id === sale.id);
+    ui.say(`${p.name}: sold ${sale.sold}/${sale.available} at ${money(sale.price)} | Potential demand: ${sale.demand} | Unmet: ${sale.lostSales} | Spoiled: ${sale.wasted}`);
+  }
+  ui.say(`\nRevenue: ${money(r.revenue)}\nCost of units sold: ${money(r.costOfGoods)}\nSpoilage at cost: ${money(r.wasteCost)}\nMarketing: ${money(r.marketing)} | Overhead: ${money(r.overhead)}\nDAY PROFIT: ${money(r.profit)} credits\n\nCash: ${money(r.openingCash)} - purchases ${money(r.purchaseCost)} - marketing ${money(r.marketing)} - overhead ${money(r.overhead)} + sales ${money(r.revenue)} = ${money(r.closingCash)}`);
+  ui.say('\nUnsold, unexpired stock carries into tomorrow. Profit and cash changes differ when stock is carried.');
+}
+async function run({ input = process.stdin, output = process.stdout, args = process.argv.slice(2), ai, signal } = {}) {
+  const ui = terminal(input, output);
+  try {
+    if (args.includes('--help')) { ui.say('StreetBiz: a five-day local Ollama business simulation.\nnode streetbiz.js [--model INSTALLED_MODEL]\n' + help); return; }
+    let model = process.env.OLLAMA_MODEL || '';
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] !== '--model' || !args[i + 1] || args[i + 1].startsWith('--')) throw new Error('Usage: node streetbiz.js [--model INSTALLED_MODEL]');
+      model = args[++i];
+    }
+    ai ||= client({ signal });
+    ui.say('\nSTREETBIZ\nRun a small local business for five days.\nPlan stock, prices, and marketing in your own words.\nAll amounts are fictional credits. /quit exits at any prompt.\nLocal model responses may take up to three minutes.');
+    async function chooseModel() {
+      while (true) {
+        let models;
+        try {
+          models = await ai.models();
+          if (!models.length) throw new Error('No local chat models found. Install one in Ollama first.');
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          ui.say(error.message);
+          await ui.ask('Start Ollama or install a model, then press Enter to retry.');
+          continue;
+        }
+        ui.clear(); ui.say('Installed local models:\n' + models.map((m, i) => `${i + 1}. ${m}`).join('\n'));
+        while (true) {
+          const choice = await ui.ask('Select a model number:');
+          if (/^\d+$/.test(choice) && models[Number(choice) - 1]) return models[Number(choice) - 1];
+          ui.say('Choose a listed model number.');
+        }
+      }
+    }
+    async function attempt(label, task) {
+      while (true) {
+        ui.say(`\n${label} (${model})...`);
+        try { return await task(); }
+        catch (error) {
+          if (signal?.aborted) throw error;
+          ui.say(error.message);
+          while (true) {
+            const answer = (await ui.ask('[r]etry, change [m]odel, or /back to cancel this request:')).toLowerCase();
+            if (answer === '/back') return null;
+            if (answer === 'm') { model = await chooseModel(); break; }
+            if (answer === 'r' || answer === '') break;
+          }
+        }
+      }
+    }
+    if (model) {
+      const models = await attempt('Checking installed models', () => ai.models());
+      if (!models) return;
+      if (!models.includes(model)) { ui.say('That model is not installed locally.'); model = await chooseModel(); }
+    } else model = await chooseModel();
+    let notice = '';
+    while (true) {
+      ui.clear(); ui.say('\nChoose your business:\n' + game.businesses.map((b, i) => `${i + 1}. ${b.name} | Starting cash: ${money(b.cash)} credits`).join('\n'));
+      if (notice) { ui.say(notice); notice = ''; }
+      const choice = await ui.ask('Business number, or /model to change models:');
+      if (choice === '/model') { model = await chooseModel(); continue; }
+      if (!/^[1-5]$/.test(choice)) { notice = 'Choose a number from 1 to 5.'; continue; }
+      let state = game.start(Number(choice) - 1);
+      let abandoned = false, finished = false;
+      while (state.day <= state.days && state.cash >= state.business.overhead && !finished) {
+        const today = await attempt(`Preparing day ${state.day}`, () => game.generateEvent(ai, model, state));
+        if (!today) { abandoned = true; break; }
+        state = today;
+        dashboard(ui, state);
+        let opened = false;
+        while (!opened && !abandoned && !finished) {
+          const answer = await ui.ask('What is your plan for today?');
+          if (!answer) continue;
+          if (answer === '/back') { abandoned = true; break; }
+          if (answer === '/finish') { finished = true; break; }
+          if (answer === '/clear') { dashboard(ui, state); continue; }
+          if (['/help', '/status', '/stock', '/ledger'].includes(answer)) {
+            ui.clear();
+            if (answer === '/help') ui.say(help);
+            if (answer === '/status') finances(ui, state);
+            if (answer === '/stock') inventory(ui, state);
+            if (answer === '/ledger') {
+              ui.say(state.ledger.length ? state.ledger.map(r => `Day ${r.day}: sales ${money(r.revenue)} | profit ${money(r.profit)} | closing cash ${money(r.closingCash)}`).join('\n') : 'No trading days completed yet.');
+            }
+            continue;
+          }
+          if (answer.startsWith('/ask ')) {
+            const advice = await attempt('Asking your mentor', () => game.ask(ai, model, state, answer.slice(5)));
+            if (advice) { ui.clear(); ui.say('\nBUSINESS MENTOR\n' + advice + '\n\nAdvice only. Nothing has been purchased or changed.'); }
+            continue;
+          }
+          if (answer.startsWith('/')) { ui.say('Unknown or empty command. Use /help.'); continue; }
+          const plan = await attempt('Interpreting your plan', () => game.interpret(ai, model, state, answer));
+          if (!plan) { dashboard(ui, state); continue; }
+          ui.clear(); ui.say('\n=== REVIEW YOUR DAILY PLAN ===');
+          for (const limitation of plan.limitations) ui.say('Not included: ' + limitation);
+          for (const item of plan.items) {
+            const p = state.business.products.find(p => p.id === item.id);
+            ui.say(`${p.name}: buy ${item.buy} additional units for ${money(item.buy * p.cost)} | Sell at ${money(item.price)} each`);
+          }
+          const costs = game.checkPlan(state, plan);
+          ui.say(`\nPurchases: ${money(costs.purchaseCost)} | Marketing: ${money(plan.marketing)} | Overhead: ${money(state.business.overhead)}\nCash before sales: ${money(state.cash - costs.totalCost)} credits\nExisting stock is also offered at these prices. Nothing is spent until you open.`);
+          while (true) {
+            const confirm = (await ui.ask('[o]pen for the day, [e]dit your plan, /finish, or /back:')).toLowerCase();
+            if (confirm === '/back') { abandoned = true; break; }
+            if (confirm === '/finish') { finished = true; break; }
+            if (confirm === 'e' || confirm === 'edit') { dashboard(ui, state); break; }
+            if (confirm === 'o' || confirm === 'open') {
+              state = game.openDay(state, plan, answer); opened = true;
+              dayReport(ui, state);
+              await ui.pause('Press Enter when you have read today\'s results.');
+              break;
+            }
+            ui.say('Choose open or edit; press /quit to exit.');
+          }
+        }
+      }
+      if (abandoned) continue;
+      ui.clear(); ui.say('\n=== YOUR BUSINESS RESULTS ==='); finances(ui, state);
+      if (state.day <= state.days && state.cash < state.business.overhead) ui.say('\nTrading ended: cash cannot cover another day of overhead.');
+      ui.say(`\nCompleted ${state.ledger.length}/${state.days} days. Remaining stock is valued at purchase cost, not guaranteed resale value.`);
+      const feedback = await attempt('Reviewing your business decisions', () => game.review(ai, model, state));
+      if (feedback) {
+        ui.clear(); ui.say('\n=== BUSINESS DEBRIEF ==='); finances(ui, state);
+        for (const [key, label] of [['outcome', 'Outcome'], ['pricing', 'Pricing and margins'], ['inventory', 'Stock and waste'], ['cashFlow', 'Cash flow'], ['customers', 'Customer needs'], ['planning', 'Planning and risk'], ['nextChallenge', 'Try next time']]) ui.say(`\n${label}\n${feedback[key]}`);
+        await ui.pause('Press Enter when you have read your feedback to choose another business.');
+      }
+    }
+  } catch (error) {
+    if (error.message === 'EXIT' || signal?.aborted) ui.say('\nThanks for playing StreetBiz.');
+    else { ui.say('StreetBiz: ' + error.message); return false; }
+  } finally { ui.close(); }
+  return true;
+}
+if (require.main === module) {
+  const controller = new AbortController();
+  const stop = () => { controller.abort(); process.stdin.destroy(); };
+  process.once('SIGINT', stop);
+  run({ signal: controller.signal }).then(ok => { process.removeListener('SIGINT', stop); if (ok === false) process.exitCode = 1; });
+}
+module.exports = { run };
