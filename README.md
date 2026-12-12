@@ -1,5 +1,15 @@
 
 
+# MindQuest CLI
+
+Practice decision making, logical deduction, planning, critical thinking, and systems thinking through local Ollama simulations.
+
+Run `node mindquest.js` or choose **mindquest** from `node index.js`. Requires Node.js 22+ and a running local Ollama server with an installed chat model.
+
+See [MindQuest instructions](mindquest/README.md) for setup, commands, and how the LLM runs the game. Run `npm run test:mindquest` to check the game.
+
+---
+
 ```
 # 🎮 CLI Games Collection
 
