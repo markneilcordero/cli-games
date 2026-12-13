@@ -6,34 +6,50 @@ const { money } = game;
 const help = 'Write a daily plan, for example: Buy 40 lemonade cups, price them at 1.50 credits, and spend 2 credits on marketing.\nReview the quantities and prices before opening. Unspecified details become proposed defaults.\n/ask QUESTION talks to your business mentor. /stock shows products and shelf life.\n/status shows finances. /ledger shows daily accounts. /clear refreshes the dashboard.\n/finish ends the run for feedback. /back chooses another business. /quit exits.';
 function finances(ui, state) {
   const t = game.totals(state);
-  ui.say(`Cash: ${money(state.cash)} credits | Inventory at cost: ${money(t.inventoryValue)}\nProfit so far: ${money(t.profit)} | Revenue: ${money(t.revenue)}\nDaily overhead: ${money(state.business.overhead)} | Storage: ${state.inventory.reduce((s, b) => s + b.quantity, 0)}/${state.business.capacity} units`);
+  ui.section('Finances / credits');
+  ui.fields([
+    ['Cash', `${money(state.cash)} credits`], ['Inventory at cost', money(t.inventoryValue)],
+    ['Profit so far', money(t.profit)], ['Revenue', money(t.revenue)],
+    ['Daily overhead', money(state.business.overhead)],
+    ['Storage', `${state.inventory.reduce((s, b) => s + b.quantity, 0)}/${state.business.capacity} units`]
+  ]);
 }
 function inventory(ui, state) {
   for (const p of state.business.products) {
     const batches = state.inventory.filter(b => b.id === p.id).map(b => `${b.quantity} expire after day ${b.expires}`).join('; ');
-    ui.say(`${p.name} [${p.id}]\nStock: ${game.stock(state, p.id)} | Unit cost: ${money(p.cost)} | Reference price: ${money(p.marketPrice)} | Shelf life: ${p.shelfLife} day(s)${batches ? '\nBatches: ' + batches : ''}`);
+    ui.section(`${p.name} [${p.id}]`);
+    ui.fields([['Stock', `${game.stock(state, p.id)} units`], ['Unit cost', money(p.cost)], ['Reference price', money(p.marketPrice)], ['Shelf life', `${p.shelfLife} day(s)`]]);
+    if (batches) ui.fields([['Batches', batches]]);
   }
 }
 function dashboard(ui, state) {
   ui.clear();
-  ui.say(`\nSTREETBIZ | ${state.business.name} | Day ${Math.min(state.day, state.days)}/${state.days}\n${state.business.setting}\n`);
+  ui.heading(state.business.name, `STREETBIZ / Day ${Math.min(state.day, state.days)}/${state.days}`);
+  ui.say(state.business.setting);
   finances(ui, state);
   if (state.event) {
-    ui.say(`\nTODAY: ${state.event.title}\n${state.event.situation}\nCustomer: "${state.event.customerComment}"`);
-    ui.say('Demand conditions: ' + state.event.demand.map(d => `${state.business.products.find(p => p.id === d.id).name}: ${d.percent}%`).join(' | '));
+    ui.section(`TODAY: ${state.event.title}`);
+    ui.say(state.event.situation);
+    ui.fields([['Customer', `"${state.event.customerComment}"`]]);
+    ui.section('Demand conditions');
+    ui.fields(state.event.demand.map(d => [state.business.products.find(p => p.id === d.id).name, `${d.percent}%`]));
   }
-  ui.say('\nPRODUCTS (credits per unit)');
+  ui.section('PRODUCTS / credits per unit');
   inventory(ui, state);
-  ui.say('\nWrite your plan, or use /ask, /stock, /ledger, /help, /finish.');
+  ui.hint('Write your plan, or use /ask, /stock, /ledger, /help, /finish.');
 }
 function dayReport(ui, state) {
   const r = state.ledger.at(-1);
-  ui.clear(); ui.say(`\n=== DAY ${r.day} RESULTS: ${state.business.name} ===`);
+  ui.clear(); ui.heading(`DAY ${r.day} RESULTS: ${state.business.name}`);
   for (const sale of r.sales) {
     const p = state.business.products.find(p => p.id === sale.id);
-    ui.say(`${p.name}: sold ${sale.sold}/${sale.available} at ${money(sale.price)} | Potential demand: ${sale.demand} | Unmet: ${sale.lostSales} | Spoiled: ${sale.wasted}`);
+    ui.section(p.name);
+    ui.fields([['Sold', `${sale.sold}/${sale.available} at ${money(sale.price)} each`], ['Potential demand', sale.demand], ['Unmet', sale.lostSales], ['Spoiled', sale.wasted]]);
   }
-  ui.say(`\nRevenue: ${money(r.revenue)}\nCost of units sold: ${money(r.costOfGoods)}\nSpoilage at cost: ${money(r.wasteCost)}\nMarketing: ${money(r.marketing)} | Overhead: ${money(r.overhead)}\nDAY PROFIT: ${money(r.profit)} credits\n\nCash: ${money(r.openingCash)} - purchases ${money(r.purchaseCost)} - marketing ${money(r.marketing)} - overhead ${money(r.overhead)} + sales ${money(r.revenue)} = ${money(r.closingCash)}`);
+  ui.section('Daily accounts / credits');
+  ui.fields([['Revenue', money(r.revenue)], ['Cost of units sold', money(r.costOfGoods)], ['Spoilage at cost', money(r.wasteCost)], ['Marketing', money(r.marketing)], ['Overhead', money(r.overhead)], ['DAY PROFIT', `${money(r.profit)} credits`]]);
+  ui.section('Cash movement / credits');
+  ui.fields([['Opening cash', money(r.openingCash)], ['Purchases', `-${money(r.purchaseCost)}`], ['Marketing', `-${money(r.marketing)}`], ['Overhead', `-${money(r.overhead)}`], ['Sales', `+${money(r.revenue)}`], ['Closing cash', money(r.closingCash)]]);
   ui.say('\nUnsold, unexpired stock carries into tomorrow. Profit and cash changes differ when stock is carried.');
 }
 async function run({ input = process.stdin, output = process.stdout, args = process.argv.slice(2), ai, signal } = {}) {
@@ -46,7 +62,9 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
       model = args[++i];
     }
     ai ||= client({ signal });
-    ui.say('\nSTREETBIZ\nRun a small local business for five days.\nPlan stock, prices, and marketing in your own words.\nAll amounts are fictional credits. /quit exits at any prompt.\nLocal model responses may take up to three minutes.');
+    ui.heading('STREETBIZ', 'Your business. Five days. Every decision counts.');
+    ui.say('Run a small local business for five days.\nPlan stock, prices, and marketing in your own words.\nAll amounts are fictional credits.');
+    ui.hint('/quit exits at any prompt. Local model responses may take up to three minutes.');
     async function chooseModel() {
       while (true) {
         let models;
@@ -59,7 +77,9 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
           await ui.ask('Start Ollama or install a model, then press Enter to retry.');
           continue;
         }
-        ui.clear(); ui.say('Installed local models:\n' + models.map((m, i) => `${i + 1}. ${m}`).join('\n'));
+        ui.clear(); ui.heading('Choose a model', 'STREETBIZ / SETUP');
+        ui.section('Installed local models');
+        ui.say(models.map((m, i) => `  ${i + 1}. ${m}`).join('\n'));
         while (true) {
           const choice = await ui.ask('Select a model number:');
           if (/^\d+$/.test(choice) && models[Number(choice) - 1]) return models[Number(choice) - 1];
@@ -94,7 +114,9 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
         }
       }
       ui.clear();
-      ui.say('\nCREATE YOUR OWN BUSINESS\nDescribe its name, location, and products. Set an exact starting budget in the next prompt, or leave it to Ollama.\nThis game supports shops and stalls selling 1-4 products. /back returns to the menu.');
+      ui.heading('CREATE YOUR OWN BUSINESS', 'STREETBIZ / SETUP');
+      ui.say('Describe its name, location, and products. Set an exact starting budget in the next prompt, or leave it to Ollama.\nThis game supports shops and stalls selling 1-4 products.');
+      ui.hint('/back returns to the menu.');
       let description = await ui.ask('What business would you like to run?');
       if (description === '/back') return null;
       let budget = await askBudget();
@@ -108,9 +130,11 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
         const definition = await attempt('Creating your custom business', () => game.generateBusiness(ai, model, description, budget));
         if (!definition) return null;
         const proposed = game.startBusiness(definition);
-        ui.clear(); ui.say(`\n=== CUSTOM BUSINESS PREVIEW ===\n${definition.name}\n${definition.setting}\n`);
+        ui.clear(); ui.heading('CUSTOM BUSINESS PREVIEW', definition.name);
+        ui.say(definition.setting);
         finances(ui, proposed); inventory(ui, proposed);
-        ui.say('\nTypical daily demand: ' + definition.products.map(p => `${p.name}: ${p.baseDemand} units`).join(' | '));
+        ui.section('Typical daily demand');
+        ui.fields(definition.products.map(p => [p.name, `${p.baseDemand} units`]));
         ui.say('\nStarting stock is empty. Reference prices include a margin to make covering overhead possible; profit is not guaranteed. Review the proposed setup before playing.');
         while (true) {
           const answer = (await ui.ask('[p]lay, [e]dit description, [r]egenerate, or /back:')).toLowerCase();
@@ -138,7 +162,9 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
     let notice = '';
     while (true) {
       const optionCount = game.businesses.length + 1;
-      ui.clear(); ui.say('\nChoose your business:\n' + game.businesses.map((b, i) => `${i + 1}. ${b.name} | Starting cash: ${money(b.cash)} credits`).join('\n') + `\n${optionCount}. Create your own business`);
+      ui.clear(); ui.heading('Choose your business', `STREETBIZ / MODEL: ${model}`);
+      ui.say(game.businesses.map((b, i) => `  ${i + 1}. ${b.name}\n      Starting cash: ${money(b.cash)} credits`).join('\n\n') + `\n\n  ${optionCount}. Create your own business`);
+      ui.hint('/model changes your model | /quit exits');
       if (notice) { ui.say(notice); notice = ''; }
       const choice = await ui.ask('Business number, or /model to change models:');
       if (choice === '/model') { model = await chooseModel(); continue; }
@@ -161,30 +187,38 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
           if (answer === '/clear') { dashboard(ui, state); continue; }
           if (['/help', '/status', '/stock', '/ledger'].includes(answer)) {
             ui.clear();
-            if (answer === '/help') ui.say(help);
+            if (answer === '/help') { ui.heading('How to play'); ui.say(help); }
             if (answer === '/status') finances(ui, state);
             if (answer === '/stock') inventory(ui, state);
             if (answer === '/ledger') {
-              ui.say(state.ledger.length ? state.ledger.map(r => `Day ${r.day}: sales ${money(r.revenue)} | profit ${money(r.profit)} | closing cash ${money(r.closingCash)}`).join('\n') : 'No trading days completed yet.');
+              ui.heading('Daily ledger', 'STREETBIZ / CREDITS');
+              if (!state.ledger.length) ui.say('No trading days completed yet.');
+              for (const r of state.ledger) {
+                ui.section(`Day ${r.day}`);
+                ui.fields([['Sales', money(r.revenue)], ['Profit', money(r.profit)], ['Closing cash', money(r.closingCash)]]);
+              }
             }
             continue;
           }
           if (answer.startsWith('/ask ')) {
             const advice = await attempt('Asking your mentor', () => game.ask(ai, model, state, answer.slice(5)));
-            if (advice) { ui.clear(); ui.say('\nBUSINESS MENTOR\n' + advice + '\n\nAdvice only. Nothing has been purchased or changed.'); }
+            if (advice) { ui.clear(); ui.heading('BUSINESS MENTOR'); ui.say(advice); ui.hint('Advice only. Nothing has been purchased or changed.'); }
             continue;
           }
           if (answer.startsWith('/')) { ui.say('Unknown or empty command. Use /help.'); continue; }
           const plan = await attempt('Interpreting your plan', () => game.interpret(ai, model, state, answer));
           if (!plan) { dashboard(ui, state); continue; }
-          ui.clear(); ui.say('\n=== REVIEW YOUR DAILY PLAN ===');
+          ui.clear(); ui.heading('REVIEW YOUR DAILY PLAN', `${state.business.name} / Day ${state.day}`);
           for (const limitation of plan.limitations) ui.say('Not included: ' + limitation);
           for (const item of plan.items) {
             const p = state.business.products.find(p => p.id === item.id);
-            ui.say(`${p.name}: buy ${item.buy} additional units for ${money(item.buy * p.cost)} | Sell at ${money(item.price)} each`);
+            ui.section(p.name);
+            ui.fields([['Buy', `${item.buy} additional units`], ['Purchase cost', money(item.buy * p.cost)], ['Sell at', `${money(item.price)} each`]]);
           }
           const costs = game.checkPlan(state, plan);
-          ui.say(`\nPurchases: ${money(costs.purchaseCost)} | Marketing: ${money(plan.marketing)} | Overhead: ${money(state.business.overhead)}\nCash before sales: ${money(state.cash - costs.totalCost)} credits\nExisting stock is also offered at these prices. Nothing is spent until you open.`);
+          ui.section('Budget check / credits');
+          ui.fields([['Purchases', money(costs.purchaseCost)], ['Marketing', money(plan.marketing)], ['Overhead', money(state.business.overhead)], ['Cash before sales', `${money(state.cash - costs.totalCost)} credits`]]);
+          ui.hint('Existing stock is also offered at these prices. Nothing is spent until you open.');
           while (true) {
             const confirm = (await ui.ask('[o]pen for the day, [e]dit your plan, /finish, or /back:')).toLowerCase();
             if (confirm === '/back') { abandoned = true; break; }
@@ -201,13 +235,13 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
         }
       }
       if (abandoned) continue;
-      ui.clear(); ui.say('\n=== YOUR BUSINESS RESULTS ==='); finances(ui, state);
+      ui.clear(); ui.heading('YOUR BUSINESS RESULTS', state.business.name); finances(ui, state);
       if (state.day <= state.days && state.cash < state.business.overhead) ui.say('\nTrading ended: cash cannot cover another day of overhead.');
       ui.say(`\nCompleted ${state.ledger.length}/${state.days} days. Remaining stock is valued at purchase cost, not guaranteed resale value.`);
       const feedback = await attempt('Reviewing your business decisions', () => game.review(ai, model, state));
       if (feedback) {
-        ui.clear(); ui.say('\n=== BUSINESS DEBRIEF ==='); finances(ui, state);
-        for (const [key, label] of [['outcome', 'Outcome'], ['pricing', 'Pricing and margins'], ['inventory', 'Stock and waste'], ['cashFlow', 'Cash flow'], ['customers', 'Customer needs'], ['planning', 'Planning and risk'], ['nextChallenge', 'Try next time']]) ui.say(`\n${label}\n${feedback[key]}`);
+        ui.clear(); ui.heading('BUSINESS DEBRIEF', state.business.name); finances(ui, state);
+        for (const [key, label] of [['outcome', 'Outcome'], ['pricing', 'Pricing and margins'], ['inventory', 'Stock and waste'], ['cashFlow', 'Cash flow'], ['customers', 'Customer needs'], ['planning', 'Planning and risk'], ['nextChallenge', 'Try next time']]) { ui.section(label); ui.say(feedback[key]); }
         await ui.pause('Press Enter when you have read your feedback to choose another business.');
       }
     }

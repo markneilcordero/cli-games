@@ -9,23 +9,48 @@ function terminal(input, output) {
   const interactive = Boolean(input.isTTY && output.isTTY && process.env.TERM !== 'dumb');
   const rl = readline.createInterface({ input, crlfDelay: Infinity });
   const lines = rl[Symbol.asyncIterator]();
+  const width = () => Math.max(12, Math.min(output.columns || 88, 96) - 2);
   function say(value = '') {
-    const width = Math.max(40, Math.min(output.columns || 88, 100));
     for (const paragraph of clean(value).split('\n')) {
-      let line = '';
-      for (const word of paragraph.split(/\s+/)) {
-        if (line && line.length + word.length + 1 > width) { output.write(line + '\n'); line = ''; }
-        line += (line ? ' ' : '') + word;
+      const indent = paragraph.match(/^\s*/)[0];
+      const bullet = paragraph.trimStart().match(/^(?:- |\d+\. )/);
+      const continuation = indent + (bullet ? ' '.repeat(bullet[0].length) : '');
+      let line = indent;
+      for (const word of paragraph.trim().split(/\s+/)) {
+        if (!word) continue;
+        if (line.trim() && line.length + word.length + 1 > width()) {
+          output.write(line + '\n'); line = continuation;
+        }
+        // Split long model names, URLs, and other unbroken text to fit the terminal.
+        let rest = word;
+        if (line.trim()) line += ' ';
+        while (line.length + rest.length > width()) {
+          const room = Math.max(1, width() - line.length);
+          output.write(line + rest.slice(0, room) + '\n');
+          rest = rest.slice(room); line = continuation;
+        }
+        line += rest;
       }
-      output.write(line + '\n');
+      output.write(line.trimEnd() + '\n');
     }
   }
   return {
     say,
+    heading(title, subtitle = '') {
+      say('\n' + '='.repeat(width()));
+      say(title);
+      if (subtitle) say(subtitle);
+      say('='.repeat(width()));
+    },
+    section(title) { say('\n' + title + '\n' + '-'.repeat(Math.min(clean(title).length, width()))); },
+    fields(entries) { for (const [label, value] of entries) say(`  ${label}: ${value}`); },
+    list(items) { for (const item of items) say('  - ' + item); },
+    hint(value) { say('\n  ' + value); },
     clear() { if (interactive) output.write('\x1b[2J\x1b[H'); },
     async pause(prompt = 'Press Enter to continue.') { if (interactive) await this.ask(prompt); },
     async ask(prompt) {
-      output.write('\n' + clean(prompt) + '\n> ');
+      say('\n' + prompt);
+      output.write('> ');
       const item = await lines.next();
       if (item.done) throw new Error('EXIT');
       const value = item.value.trim();
@@ -38,24 +63,39 @@ function terminal(input, output) {
 }
 function briefing(ui, state) {
   const c = state.challenge;
-  ui.say(`\n=== ${c.title} ===\n${c.briefing}\n\nGoal: ${c.goal}\n\nConstraints:\n${c.constraints.map(x => '- ' + x).join('\n')}`);
+  ui.heading(c.title, 'MINDQUEST / CHALLENGE BRIEF');
+  ui.section('The situation');
+  ui.say(c.briefing);
+  ui.section('Your goal');
+  ui.say(c.goal);
+  ui.section('Constraints');
+  ui.list(c.constraints);
   status(ui, state);
 }
 function status(ui, state) {
-  ui.say(`\nResources: ${state.resources.map(r => `${r.name}: ${r.amount} ${r.unit}`).join(' | ')}\nDecisions: ${state.decisions}/${state.maxDecisions} | Turns: ${state.history.length}/${state.maxTurns}`);
+  ui.section('Resources & progress');
+  ui.fields(state.resources.map(r => [r.name, `${r.amount} ${r.unit}`]));
+  ui.fields([['Decisions', `${state.decisions}/${state.maxDecisions}`], ['Turns', `${state.history.length}/${state.maxTurns}`]]);
 }
 function currentScreen(ui, state) {
   ui.clear();
   const last = state.history.at(-1);
   if (!last) { briefing(ui, state); return; }
-  ui.say(`\n=== ${state.challenge.title} ===\nGoal: ${state.challenge.goal}\n\nYour ${last.kind === 'act' ? 'decision' : 'question'}: ${last.input}\n\n${last.narrative}`);
+  ui.heading(state.challenge.title, `MINDQUEST / TURN ${state.history.length}`);
+  ui.say(`Goal: ${state.challenge.goal}`);
+  ui.section(last.kind === 'act' ? 'Your decision' : 'Your question');
+  ui.say(last.input);
+  ui.section('What happened');
+  ui.say(last.narrative);
+  if (last.evidenceIds.length) ui.section('Evidence discovered');
   for (const id of last.evidenceIds) {
     const e = state.challenge.evidence.find(e => e.id === id);
-    ui.say(`Evidence: ${e.topic}: ${e.finding}`);
+    ui.fields([[e.topic, e.finding]]);
   }
-  for (const change of last.changes) ui.say(`${state.resources[change.resource].name}: ${change.delta} (${change.reason})`);
+  if (last.changes.length) ui.section('Resource changes');
+  for (const change of last.changes) ui.fields([[state.resources[change.resource].name, `${change.delta} (${change.reason})`]]);
   status(ui, state);
-  ui.say('\n/ask QUESTION | /act ACTION because REASON | /help');
+  ui.hint('/ask QUESTION | /act ACTION because REASON | /help');
 }
 const help = 'Type a question to investigate. Use /act ACTION because REASON to make a decision.\n/ask QUESTION also investigates. /evidence shows discoveries. /status shows resources.\n/brief repeats the situation. /clear redraws the current turn. /finish starts reflection.\n/back returns to setup. /quit exits.\nYou have 3 decisions and 10 total turns; investigation uses a turn but no resources.';
 
@@ -72,14 +112,18 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
       model = args[++i];
     }
     ai ||= client({ signal });
-    ui.say('\nMINDQUEST\nInvestigate. Decide. Explain. Reflect.\nPractice five thinking skills with your local Ollama model.\nModel feedback is guidance, not a measure of intelligence.\n/quit exits at any prompt. Requests can take up to three minutes.');
+    ui.heading('MINDQUEST', 'Investigate. Decide. Explain. Reflect.');
+    ui.say('Practice five thinking skills with your local Ollama model.\nModel feedback is guidance, not a measure of intelligence.');
+    ui.hint('/quit exits at any prompt. Requests can take up to three minutes.');
     async function chooseModel() {
       while (true) {
         try {
           const models = await ai.models();
           if (!models.length) throw new Error('No local models found. Install a chat model in Ollama first.');
           ui.clear();
-          ui.say('\nInstalled local models:\n' + models.map((m, i) => `${i + 1}. ${m}`).join('\n'));
+          ui.heading('Choose a model', 'MINDQUEST / SETUP');
+          ui.section('Installed local models');
+          ui.say(models.map((m, i) => `  ${i + 1}. ${m}`).join('\n'));
           while (true) {
             const answer = await ui.ask('Select a model number:');
             if (/^\d+$/.test(answer) && models[Number(answer) - 1]) return models[Number(answer) - 1];
@@ -117,7 +161,9 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
     let menuNotice = '';
     while (true) {
       ui.clear();
-      ui.say('\nChoose a challenge:\n' + engine.themes.map((t, i) => `${i + 1}. ${t}`).join('\n'));
+      ui.heading('Choose a challenge', `MINDQUEST / MODEL: ${model}`);
+      ui.say(engine.themes.map((t, i) => `  ${i + 1}. ${t}`).join('\n'));
+      ui.hint('/model changes your model | /quit exits');
       if (menuNotice) { ui.say(menuNotice); menuNotice = ''; }
       const choice = await ui.ask('Challenge number, or /model to change models:');
       if (choice === '/model') { model = await chooseModel(); continue; }
@@ -148,11 +194,12 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
         if (answer === '/back') { abandoned = true; break; }
         if (answer === '/finish') break;
         if (answer === '/clear') { currentScreen(ui, state); continue; }
-        if (answer === '/help') { ui.clear(); ui.say(help); continue; }
+        if (answer === '/help') { ui.clear(); ui.heading('How to play'); ui.say(help); continue; }
         if (answer === '/status') { ui.clear(); status(ui, state); continue; }
         if (answer === '/brief') { ui.clear(); briefing(ui, state); continue; }
         if (answer === '/evidence') {
           ui.clear();
+          ui.heading('Evidence notebook');
           ui.say(state.revealed.length ? state.challenge.evidence.filter(e => state.revealed.includes(e.id)).map(e => `- ${e.topic}: ${e.finding}`).join('\n') : 'No evidence discovered yet. Ask a specific question.');
           continue;
         }
@@ -167,15 +214,23 @@ async function run({ input = process.stdin, output = process.stdout, args = proc
       if (abandoned) continue;
       await ui.pause('Press Enter when you have read the result to start reflection.');
       ui.clear();
-      ui.say(`\n=== ${state.challenge.title}: Reflection ===`);
+      ui.heading('Reflection', state.challenge.title);
       const reflection = await ui.ask('Reflection: What would you revise, and what remains uncertain? (Enter to skip, /back to setup)');
       if (reflection === '/back') continue;
       const review = await attempt('Reviewing your reasoning across five skills', () => engine.review(ai, model, state, reflection));
       if (!review) continue;
       ui.clear();
-      ui.say('\n=== REFLECTION & FEEDBACK ===\n' + review.outcome);
-      for (const skill of review.skills) ui.say(`\n${skill.skill}\n${skill.feedback}\nTry next: ${skill.nextStep}`);
-      ui.say(`\nStrengths:\n${review.strengths.map(x => '- ' + x).join('\n')}\n\nWays to improve:\n${review.improvements.map(x => '- ' + x).join('\n')}\n\nAnother approach: ${review.alternative}\n\nThink about: ${review.reflection}`);
+      ui.heading('REFLECTION & FEEDBACK', state.challenge.title);
+      ui.say(review.outcome);
+      for (const skill of review.skills) {
+        ui.section(skill.skill);
+        ui.say(skill.feedback);
+        ui.fields([['Try next', skill.nextStep]]);
+      }
+      ui.section('Strengths'); ui.list(review.strengths);
+      ui.section('Ways to improve'); ui.list(review.improvements);
+      ui.section('Another approach'); ui.say(review.alternative);
+      ui.section('Think about'); ui.say(review.reflection);
       ui.say('\nSession complete. Choose another challenge or /quit.');
       await ui.pause('Press Enter when you have read the feedback to choose another challenge.');
     }
